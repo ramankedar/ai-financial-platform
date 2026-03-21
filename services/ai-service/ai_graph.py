@@ -1,8 +1,9 @@
 from typing import TypedDict
-import requests
-from langgraph.graph import StateGraph, END
-from langchain_huggingface import HuggingFacePipeline
+import requests # pyright: ignore[reportMissingModuleSource]
+from langgraph.graph import StateGraph, END # pyright: ignore[reportMissingImports]
+from langchain_huggingface import HuggingFacePipeline # pyright: ignore[reportMissingImports]
 from transformers import AutoTokenizer, AutoModelForSeq2SeqLM, pipeline
+from vector_store import store_news, search_news
 
 # 1. load model
 model_name = 'google/flan-t5-small'
@@ -130,31 +131,71 @@ def analyze_question(state: GraphState):
         return f"Error analyzing question: {str(e)}"
     
 # node 5: news api node
+# def fetch_news(state: GraphState):
+#     try:
+#         symbol = state.get('symbol')
+
+#         if not symbol:
+#             return {"error": "Error: Stock symbol is required."}
+        
+#         NEWS_API_KEY = '59fab7f06fbe4924ae6a0f9f58a01890'
+#         url = f'https://newsapi.org/v2/everything?q={symbol}&apiKey={NEWS_API_KEY}'
+        
+#         res = requests.get(url)
+#         articles = res.json().get('articles', [])[:5]  # Get top 5 news articles
+
+#         news_text = ""
+
+#         for article in articles:
+#             news_text += f"Title: {article.get('title')}\n"
+#             news_text += f"Description: {article.get('description')}\n"
+#             news_text += f"URL: {article.get('url')}\n\n"
+        
+#         return {'news_data': news_text if news_text else "No recent news found."}
+    
+#     except Exception as e:
+#         return {'news_data': f"Error fetching news data: {str(e)}"}
+
 def fetch_news(state: GraphState):
     try:
-        symbol = state.get('symbol')
+        symbol = state.get("symbol")
 
-        if not symbol:
-            return {"error": "Error: Stock symbol is required."}
-        
-        NEWS_API_KEY = '59fab7f06fbe4924ae6a0f9f58a01890'
-        url = f'https://newsapi.org/v2/everything?q={symbol}&apiKey={NEWS_API_KEY}'
-        
+        API_KEY = "59fab7f06fbe4924ae6a0f9f58a01890"
+
+        url = f"https://newsapi.org/v2/everything?q={symbol}&apiKey={API_KEY}"
+
         res = requests.get(url)
-        articles = res.json().get('articles', [])[:5]  # Get top 5 news articles
+        articles = res.json().get("articles", [])[:5]
 
-        news_text = ""
+        news_list = [article.get("title") for article in articles]
 
-        for article in articles:
-            news_text += f"Title: {article.get('title')}\n"
-            news_text += f"Description: {article.get('description')}\n"
-            news_text += f"URL: {article.get('url')}\n\n"
-        
-        return {'news_data': news_text if news_text else "No recent news found."}
-    
+        return {"news_data": news_list}
+
     except Exception as e:
-        return {'news_data': f"Error fetching news data: {str(e)}"}
-    
+        return {"news_data": [f"Error: {str(e)}"]}
+
+# node 6: vector search
+def process_news(state: GraphState):
+    try:
+        news_list = state.get("news_data", [])
+        question = state.get("question", "")
+
+        if not news_list:
+            return {"news_data": "No news data available for vector search."}
+
+        index = store_news(news_list)
+
+        question = state.get("question", "")
+        relevant_news = search_news(index, question)
+
+        formatted_news = "\n".join(relevant_news)
+
+        return {"news_data": formatted_news}
+
+    except Exception as e:
+        return {"news_data": f"Error processing news data: {str(e)}"}
+
+
 def route_after_analysis(state: GraphState):
     if state.get('use_prediction'):
         return 'fetch_prediction'
@@ -169,13 +210,15 @@ builder.add_node('fetch_prediction', fetch_prediction)
 builder.add_node('generate_answer', generate_answer)
 builder.add_node('analyze_question', analyze_question)
 builder.add_node('fetch_news', fetch_news)
+builder.add_node('process_news', process_news)
 
 # builder.set_entry_point('fetch_stock')
 builder.set_entry_point('analyze_question')
 
 builder.add_edge('analyze_question', 'fetch_stock')
 builder.add_edge('fetch_stock', 'fetch_news')
-builder.add_conditional_edges('fetch_news', route_after_analysis)
+builder.add_edge('fetch_news', 'process_news')
+builder.add_conditional_edges('process_news', route_after_analysis)
 builder.add_edge('fetch_stock', 'fetch_prediction')
 builder.add_edge('fetch_prediction', 'generate_answer')
 builder.add_edge('generate_answer', END)
