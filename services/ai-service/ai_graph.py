@@ -98,10 +98,27 @@ def analyze_question(state: GraphState):
     try:
         question = state.get('question', '').lower()
 
-        if 'predict' in question or 'future' in question:
+        prompt = f"""
+        You are an AI assistant.
+
+        Decide whether the question requires stock price prediction to answer.
+        
+        Question: {question}
+
+        Answer only with: "YES" if prediction is needed, or "NO" if it's not.
+        """
+
+        response = llm.invoke(prompt).strip().upper()
+
+        if "YES" in response:
             return {'use_prediction': True}
         else:
             return {'use_prediction': False}
+
+        # if 'predict' in question or 'future' in question:
+        #     return {'use_prediction': True}
+        # else:
+        #     return {'use_prediction': False}
     
     except Exception as e:
         return f"Error analyzing question: {str(e)}"
