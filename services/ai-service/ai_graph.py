@@ -26,6 +26,7 @@ class GraphState(TypedDict):
     prediction_data: str
     answer: str
     use_prediction: bool
+    news_data: str
 
 # nodel 1: get stock data
 def fetch_stock(state: GraphState):
@@ -75,13 +76,18 @@ def generate_answer(state: GraphState):
         prompt = f"""
         Answer the following question as a financial analyst.
 
-        Stock: {state['symbol']}
-        Current Price: {state['stock_data']}
-        Predicted Price: {state['prediction_data']}
+        Stock: {state.get('symbol')}
         
-        Question: {state['question']}
+        {state.get('stock_data')}
 
-        Give a clear and simple explanation.
+        {state.get('prediction_data')}
+
+        Recent News:
+        {state.get('news_data')}
+        
+        Question: {state.get('question')}
+
+        Explain clearly using stock data and news.
         """
         answer = llm.invoke(prompt)
 
@@ -93,7 +99,7 @@ def generate_answer(state: GraphState):
     except Exception as e:
         return f"Error generating answer: {str(e)}"
 
-# node 4: analyse question
+# node 4: analyze question
 def analyze_question(state: GraphState):
     try:
         question = state.get('question', '').lower()
@@ -123,6 +129,32 @@ def analyze_question(state: GraphState):
     except Exception as e:
         return f"Error analyzing question: {str(e)}"
     
+# node 5: news api node
+def fetch_news(state: GraphState):
+    try:
+        symbol = state.get('symbol')
+
+        if not symbol:
+            return {"error": "Error: Stock symbol is required."}
+        
+        NEWS_API_KEY = '59fab7f06fbe4924ae6a0f9f58a01890'
+        url = f'https://newsapi.org/v2/everything?q={symbol}&apiKey={NEWS_API_KEY}'
+        
+        res = requests.get(url)
+        articles = res.json().get('articles', [])[:5]  # Get top 5 news articles
+
+        news_text = ""
+
+        for article in articles:
+            news_text += f"Title: {article.get('title')}\n"
+            news_text += f"Description: {article.get('description')}\n"
+            news_text += f"URL: {article.get('url')}\n\n"
+        
+        return {'news_data': news_text if news_text else "No recent news found."}
+    
+    except Exception as e:
+        return {'news_data': f"Error fetching news data: {str(e)}"}
+    
 def route_after_analysis(state: GraphState):
     if state.get('use_prediction'):
         return 'fetch_prediction'
@@ -135,12 +167,15 @@ builder = StateGraph(GraphState)
 builder.add_node('fetch_stock', fetch_stock)
 builder.add_node('fetch_prediction', fetch_prediction)
 builder.add_node('generate_answer', generate_answer)
+builder.add_node('analyze_question', analyze_question)
+builder.add_node('fetch_news', fetch_news)
 
 # builder.set_entry_point('fetch_stock')
 builder.set_entry_point('analyze_question')
 
 builder.add_edge('analyze_question', 'fetch_stock')
-builder.add_conditional_edges('analyze_question', route_after_analysis)
+builder.add_edge('fetch_stock', 'fetch_news')
+builder.add_conditional_edges('fetch_news', route_after_analysis)
 builder.add_edge('fetch_stock', 'fetch_prediction')
 builder.add_edge('fetch_prediction', 'generate_answer')
 builder.add_edge('generate_answer', END)
