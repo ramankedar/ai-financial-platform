@@ -25,6 +25,7 @@ class GraphState(TypedDict):
     stock_data: str
     prediction_data: str
     answer: str
+    use_prediction: bool
 
 # nodel 1: get stock data
 def fetch_stock(state: GraphState):
@@ -91,6 +92,25 @@ def generate_answer(state: GraphState):
     
     except Exception as e:
         return f"Error generating answer: {str(e)}"
+
+# node 4: analyse question
+def analyze_question(state: GraphState):
+    try:
+        question = state.get('question', '').lower()
+
+        if 'predict' in question or 'future' in question:
+            return {'use_prediction': True}
+        else:
+            return {'use_prediction': False}
+    
+    except Exception as e:
+        return f"Error analyzing question: {str(e)}"
+    
+def route_after_analysis(state: GraphState):
+    if state.get('use_prediction'):
+        return 'fetch_prediction'
+    else:        
+        return 'generate_answer'
     
 # build graph
 builder = StateGraph(GraphState)
@@ -99,8 +119,11 @@ builder.add_node('fetch_stock', fetch_stock)
 builder.add_node('fetch_prediction', fetch_prediction)
 builder.add_node('generate_answer', generate_answer)
 
-builder.set_entry_point('fetch_stock')
+# builder.set_entry_point('fetch_stock')
+builder.set_entry_point('analyze_question')
 
+builder.add_edge('analyze_question', 'fetch_stock')
+builder.add_conditional_edges('analyze_question', route_after_analysis)
 builder.add_edge('fetch_stock', 'fetch_prediction')
 builder.add_edge('fetch_prediction', 'generate_answer')
 builder.add_edge('generate_answer', END)
